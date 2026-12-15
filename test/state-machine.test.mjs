@@ -60,6 +60,45 @@ test("blocked recovery well before the expected timestamp is an extra reset", ()
   assert.equal(result.events[0].type, "EXTRA_RESET_CONFIRMED");
 });
 
+test("recovery from two exhausted windows uses the later deadline, regardless of order", () => {
+  const first = 10_000;
+  const last = 20_000;
+  const current = normalizeRateLimits(payload({ primaryUsed: 0, secondaryUsed: 0 }));
+  for (const [primaryReset, secondaryReset] of [[first, last], [last, first]]) {
+    const previous = state(normalizeRateLimits(payload({
+      primaryUsed: 100, secondaryUsed: 100, primaryReset, secondaryReset,
+    })));
+    for (const [delta, expected] of [
+      [-901, "EXTRA_RESET_CONFIRMED"],
+      [-900, "SCHEDULED_RESET_CONFIRMED"],
+      [0, "SCHEDULED_RESET_CONFIRMED"],
+    ]) {
+      const result = evaluateTransition(previous, current, new Date((last + delta) * 1_000));
+      assert.deepEqual(result.events.map(event => event.type), [expected]);
+    }
+  }
+});
+
+test("one missing deadline cannot establish the type of a two-window recovery", () => {
+  const current = normalizeRateLimits(payload({ primaryUsed: 0, secondaryUsed: 0 }));
+  for (const [primaryReset, secondaryReset] of [[10_000, null], [null, 10_000]]) {
+    const previous = state(normalizeRateLimits(payload({
+      primaryUsed: 100, secondaryUsed: 100, primaryReset, secondaryReset,
+    })));
+    const result = evaluateTransition(previous, current, new Date(11_000_000));
+    assert.deepEqual(result.events.map(event => event.type), ["RECOVERY_CONFIRMED"]);
+  }
+});
+
+test("an unexhausted window does not postpone the expected reset", () => {
+  const previous = state(normalizeRateLimits(payload({
+    primaryUsed: 100, secondaryUsed: 45, primaryReset: 10_000, secondaryReset: 20_000,
+  })));
+  const current = normalizeRateLimits(payload({ primaryUsed: 0, secondaryUsed: 45 }));
+  const result = evaluateTransition(previous, current, new Date(10_000_000));
+  assert.deepEqual(result.events.map(event => event.type), ["SCHEDULED_RESET_CONFIRMED"]);
+});
+
 test("reports a weekly refresh missed while the watcher was offline", () => {
   const oldReset = Date.parse("2026-08-12T11:00:00Z") / 1000;
   const newReset = Date.parse("2026-08-19T11:00:00Z") / 1000;

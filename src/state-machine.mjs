@@ -83,7 +83,9 @@ function expectedBlockedResetAt(snapshot) {
   const times = named
     .map((name) => snapshot?.[name]?.resetsAt)
     .filter((value) => finiteNumber(value) !== null);
-  return times.length ? Math.min(...times) : null;
+  // Every exhausted window must clear before this bucket is usable on schedule.
+  if (!named.length || times.length !== named.length) return null;
+  return Math.max(...times);
 }
 
 function classifyRecovery(previous, now) {
